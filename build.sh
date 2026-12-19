@@ -59,7 +59,7 @@ apt-get install -y --no-install-recommends \
   imagemagick lib32z1-dev libc6-dev-i386 libelf-dev libgl1-mesa-dev liblz4-tool \
   libncurses-dev libssl-dev libx11-dev libxml2 libxml2-utils lzop pngcrush python3 \
   python-is-python3 rsync schedtool squashfs-tools unzip cpio xz-utils zip zlib1g-dev \
-  openjdk-11-jdk-headless openssl ca-certificates
+  openjdk-11-jdk-headless openssl ca-certificates ca-certificates-java
 # Legacy ncurses/tinfo sonames: the prebuilt host tools in an Android 13 tree
 # still link against them. They exist on 22.04 but are not always in the
 # default dependency set, so install them separately and never fail on them.
@@ -68,6 +68,7 @@ apt-get clean
 rm -rf /var/cache/apt/archives /var/lib/apt/lists/*
 find /usr/share/doc /usr/share/man /usr/share/info -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
 echo "=== free after the package cleanup: $(df -BG --output=avail /android | tail -1)" >&3
+update-ca-certificates -f >&3 2>&1 || true
 java -version >&3 2>&1 || true
 
 stage "repo tool"
@@ -197,8 +198,30 @@ export LC_ALL=C
 export GOMEMLIMIT=26GiB
 echo "=== GOMEMLIMIT=$GOMEMLIMIT, ram: $(free -m | awk '/^Mem:/{print $2"MB"}')" >&3
 source build/envsetup.sh
-echo "=== lunch lineage_RMX2020-userdebug"
-lunch lineage_RMX2020-userdebug
+# Android 14 (lineage-21) refuses the two-part combo: lunch wants
+# <product>-<release>-<variant>. The release config is whatever the tree ships
+# under build/release/aconfig, so read it there and fall back through the known
+# Android 14 configs rather than hard-coding one.
+REL_TAG=$(ls build/release/aconfig/ 2>/dev/null | grep -E '^(ap|bp|cp)[0-9][a-z]?$' | sort | tail -n 1 || true)
+echo "=== release config from the tree: ${REL_TAG:-none found}" >&3
+TARGET_PRODUCT=""
+for tag in ${REL_TAG:-} bp1a ap2a ap1a udc; do
+  [ -n "$tag" ] || continue
+  echo "=== trying lunch lineage_RMX2020-${tag}-userdebug"
+  # Not piped: lunch has to run in this shell or TARGET_PRODUCT never gets set.
+  lunch "lineage_RMX2020-${tag}-userdebug" > /artifacts/lunch.log 2>&1 || true
+  tail -n 8 /artifacts/lunch.log
+  if [ "${TARGET_PRODUCT:-}" = "lineage_RMX2020" ]; then
+    echo "=== lunch accepted lineage_RMX2020-${tag}-userdebug" >&3
+    break
+  fi
+  echo "=== lineage_RMX2020-${tag}-userdebug was not accepted"
+done
+if [ "${TARGET_PRODUCT:-}" != "lineage_RMX2020" ]; then
+  echo "=== no lunch combo was accepted, stopping"
+  echo "=== available products:"; ls device/realme/RMX2020/*.mk 2>/dev/null || true
+  exit 1
+fi
 echo "TARGET_PRODUCT=$TARGET_PRODUCT TARGET_BUILD_VARIANT=$TARGET_BUILD_VARIANT"
 
 ( while :; do
