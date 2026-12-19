@@ -17,16 +17,22 @@
 #   - bulk output goes to a file, never the job log; fd 3 is the job log and
 #     carries stage lines plus a two-minute heartbeat;
 #   - the run log is kept as an artifact so the next failure is diagnosable.
+#
+# Build #3 proved the tree and out/ cannot share the 158G job volume: the tree
+# is 92G and out/ was heading for about 98G, so the build was stopped at 65%
+# with 2G free. out/ therefore lives on its own Buildkite cache volume mounted
+# at /out (see pipeline.yml), and OUT_DIR points there.
 set -eo pipefail
-mkdir -p /artifacts
+mkdir -p /artifacts /out
 exec 3>&1
 exec >> /artifacts/run.log 2>&1
 export DEBIAN_FRONTEND=noninteractive
 export TZ=UTC
 
-echo "=== build started $(date -u +%H:%M:%S) on $(uname -m), $(nproc) cores, $(free -g | awk '/^Mem:/{print $2}')G ram, $(df -BG --output=avail /android | tail -1) free on /android" >&3
+export OUT_DIR=/out
+echo "=== build started $(date -u +%H:%M:%S) on $(uname -m), $(nproc) cores, $(free -g | awk '/^Mem:/{print $2}')G ram, $(df -BG --output=avail /android | tail -1) free on /android, out/ disk $(df -BG --output=size,avail /out | tail -1)" >&3
 
-stage() { echo; echo "########## $* ##########"; df -h /android | tail -n 1; echo "=== stage: $* $(df -BG --output=avail /android | tail -n 1 | tr -d ' ')" >&3; }
+stage() { echo; echo "########## $* ##########"; df -h /android /out | grep -v Filesystem; echo "=== stage: $* android_avail=$(df -BG --output=avail /android | tail -n 1 | tr -d ' ') out_avail=$(df -BG --output=avail /out | tail -n 1 | tr -d ' ')" >&3; }
 
 on_exit() {
   rc=$?
@@ -51,6 +57,17 @@ on_exit() {
   chmod -R a+rX /artifacts || true
 }
 trap on_exit EXIT
+
+stage "check the out/ volume"
+OUT_SIZE_G=$(df -BG --output=size /out | tail -n 1 | tr -dc '0-9' || echo 0)
+OUT_FREE_G=$(df -BG --output=avail /out | tail -n 1 | tr -dc '0-9' || echo 0)
+echo "=== /out is ${OUT_SIZE_G}G with ${OUT_FREE_G}G free; OUT_DIR=$OUT_DIR" >&3
+if [ "${OUT_SIZE_G:-0}" -lt 100 ]; then
+  echo "=== /out is only ${OUT_SIZE_G}G. The cache volume did not attach, and out/ needs about 98G,"
+  echo "=== so the build would die on disk again. Stopping before the sync."
+  echo "=== check the cache: block in pipeline.yml and that the agent mounted /cache/bkcache."
+  exit 91
+fi
 
 stage "apt packages for Android 13"
 apt-get update
@@ -141,10 +158,17 @@ stage "measure the tree and decide whether there is room to build"
 FREE_G=$(df -BG --output=avail /android | tail -n 1 | tr -dc '0-9' || echo 0)
 TREE_G=$(du -sBG /android 2>/dev/null | cut -f1 | tr -dc '0-9' || echo 0)
 echo "=== tree ${TREE_G}G, free ${FREE_G}G on the volume" >&3
-if [ "${FREE_G:-0}" -lt 25 ]; then
-  echo "=== only ${FREE_G}G free after the sync; an Android 13 out/ needs far more than that."
-  echo "=== stopping before the build so the log survives. Raise the volume size or shrink the tree."
+if [ "${FREE_G:-0}" -lt 15 ]; then
+  echo "=== only ${FREE_G}G free on /android after the sync; the tree itself needs headroom."
+  echo "=== stopping before the build so the log survives."
   exit 90
+fi
+OUT_FREE_G=$(df -BG --output=avail /out | tail -n 1 | tr -dc '0-9' || echo 0)
+echo "=== gate: tree ${TREE_G}G with ${FREE_G}G free on /android, out/ volume has ${OUT_FREE_G}G free" >&3
+if [ "${OUT_FREE_G:-0}" -lt 85 ]; then
+  echo "=== the out/ volume has only ${OUT_FREE_G}G free and a full Android 14 build needs about 98G."
+  echo "=== stopping before the build."
+  exit 92
 fi
 echo "=== headroom is fine, going into the build" >&3
 
@@ -239,22 +263,23 @@ echo "TARGET_PRODUCT=$TARGET_PRODUCT TARGET_BUILD_VARIANT=$TARGET_BUILD_VARIANT"
 
 ( while :; do
     sleep 120
-    avail=$(df -BG --output=avail /android 2>/dev/null | tail -n 1 | tr -dc '0-9' || true)
+    avail=$(df -BG --output=avail /out 2>/dev/null | tail -n 1 | tr -dc '0-9' || true)
+    aavail=$(df -BG --output=avail /android 2>/dev/null | tail -n 1 | tr -dc '0-9' || true)
     last=$(grep -aF -- ']' /artifacts/build.log 2>/dev/null | grep -aE '^\[[ 0-9]+%' | tail -n 1 | cut -c1-120 || true)
     load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true)
     mem=$(free -m 2>/dev/null | awk '/^Mem:/{print $7"MB available"}' || true)
-    msg="=== build watchdog $(date -u +%H:%M:%S) free=${avail}G load=${load} ${mem} last: ${last:-no output yet}"
+    msg="=== build watchdog $(date -u +%H:%M:%S) out_free=${avail}G android_free=${aavail}G load=${load} ${mem} last: ${last:-no output yet}"
     echo "$msg"; echo "$msg" >&3
-    if [ "${avail:-999}" -lt 10 ] && [ -d out/target/product/RMX2020/obj/KERNEL_OBJ ] && [ -f out/target/product/RMX2020/kernel ]; then
+    if [ "${avail:-999}" -lt 12 ] && [ -d "$OUT_DIR/target/product/RMX2020/obj/KERNEL_OBJ" ] && [ -f "$OUT_DIR/target/product/RMX2020/kernel" ]; then
       echo "=== reclaiming the kernel object dir, the kernel image is already built"
-      du -sh out/target/product/RMX2020/obj/KERNEL_OBJ 2>/dev/null || true
-      rm -rf out/target/product/RMX2020/obj/KERNEL_OBJ
-      echo "=== free after that: $(df -BG --output=avail /android | tail -n 1)"
+      du -sh "$OUT_DIR/target/product/RMX2020/obj/KERNEL_OBJ" 2>/dev/null || true
+      rm -rf "$OUT_DIR/target/product/RMX2020/obj/KERNEL_OBJ"
+      echo "=== free after that: $(df -BG --output=avail /out | tail -n 1)"
     fi
-    if [ "${avail:-999}" -lt 3 ]; then
-      echo "=== under 3G free, stopping the build so this log survives"
-      df -h /android
-      du -sh out 2>/dev/null || true
+    if [ "${avail:-999}" -lt 4 ]; then
+      echo "=== under 4G free on the out/ volume, stopping the build so this log survives"
+      df -h /out /android
+      du -sh "$OUT_DIR" 2>/dev/null || true
       pkill -f soong_ui || true
       pkill -f ninja || true
     fi
@@ -267,15 +292,15 @@ kill "$BUILD_WATCH" 2>/dev/null || true
 if [ "$build_rc" -ne 0 ]; then
   echo "=== m bacon exited $build_rc"
   df -h /android
-  du -sh out 2>/dev/null || true
+  du -sh "$OUT_DIR" 2>/dev/null || true
   exit "$build_rc"
 fi
 
 stage "collect the ROM"
-PROD=/android/out/target/product/RMX2020
+PROD=$OUT_DIR/target/product/RMX2020
 ls -lh "$PROD" 2>/dev/null | head -n 40 || true
 cp -v "$PROD"/lineage-*.zip /artifacts/ || true
 for i in boot.img recovery.img dtbo.img; do cp -v "$PROD/$i" /artifacts/ 2>/dev/null || true; done
 ls -lh /artifacts
-df -h /android
+df -h /android /out
 echo "=== build finished cleanly" >&3
