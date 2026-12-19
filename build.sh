@@ -150,24 +150,37 @@ echo "=== headroom is fine, going into the build" >&3
 
 stage "signing keys inside the tree"
 # soong's apex_key glob panics when PRODUCT_DEFAULT_DEV_CERTIFICATE points
-# outside the source tree, so the throwaway release key lives in the device
-# tree and is referenced relative to the source root.
+# outside the source tree, so the throwaway keys live in the device tree and
+# are referenced relative to the source root. Every key name that the tree's
+# own build/make/target/product/security ships has to exist here too: pointing
+# PRODUCT_DEFAULT_DEV_CERTIFICATE at this directory makes the build look for
+# its siblings, and build #2 died on the missing sdk_sandbox.x509.pem.
 SEC=device/realme/RMX2020/security
+SRCSEC=build/make/target/product/security
 mkdir -p "$SEC"
-if [ ! -f "$SEC/releasekey.pk8" ]; then
-  openssl genrsa -3 -out "$SEC/releasekey.pem" 2048
-  openssl pkcs8 -in "$SEC/releasekey.pem" -topk8 -outform DER -nocrypt -out "$SEC/releasekey.pk8"
-  openssl req -new -x509 -key "$SEC/releasekey.pem" -out "$SEC/releasekey.x509.pem" -days 10000 -subj "/CN=releasekey/"
-  echo "=== generated $SEC/releasekey"
+if [ -d "$SRCSEC" ]; then
+  for src in "$SRCSEC"/*.x509.pem; do
+    [ -e "$src" ] || continue
+    name=$(basename "$src" .x509.pem)
+    [ -f "$SEC/$name.x509.pem" ] && continue
+    openssl genrsa -3 -out "$SEC/$name.pem" 2048 2>/dev/null
+    openssl pkcs8 -in "$SEC/$name.pem" -topk8 -outform DER -nocrypt -out "$SEC/$name.pk8"
+    openssl req -new -x509 -key "$SEC/$name.pem" -out "$SEC/$name.x509.pem" -days 10000 -subj "/CN=$name/"
+    echo "generated $SEC/$name"
+  done
 else
-  echo "=== the device tree already ships a release key"
+  echo "=== WARNING: $SRCSEC not found, cannot discover the key names"
 fi
+# Any non-pem key material (fsverity-release.x509.der) is copied as-is; it is
+# public verification material, not a secret.
+cp -n "$SRCSEC"/*.der "$SEC"/ 2>/dev/null || true
+ls -1 "$SEC" | tr '\n' ' '; echo
 PM=device/realme/RMX2020/lineage_RMX2020.mk
 if [ -f "$PM" ]; then
   if grep -q PRODUCT_DEFAULT_DEV_CERTIFICATE "$PM"; then
     echo "=== $PM already sets PRODUCT_DEFAULT_DEV_CERTIFICATE"
   else
-    printf '\n# throwaway signing key generated inside the tree by the build script\nPRODUCT_DEFAULT_DEV_CERTIFICATE := device/realme/RMX2020/security/releasekey\n' >> "$PM"
+    printf '\n# throwaway signing keys generated inside the tree by the build script\nPRODUCT_DEFAULT_DEV_CERTIFICATE := device/realme/RMX2020/security/platform\n' >> "$PM"
     echo "=== set PRODUCT_DEFAULT_DEV_CERTIFICATE in $PM"
   fi
 else
