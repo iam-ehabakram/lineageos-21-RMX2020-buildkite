@@ -1,0 +1,245 @@
+#!/bin/bash
+# LineageOS 21 (Android 14) for the Realme C3 / RMX2020, built inside an
+# ubuntu:22.04 container. The source tree lives on the job volume at /android.
+#
+# Trees: LineageOS 21.0 manifest; device from Rinto02's lineage-21.0 branch
+# (the only Android 14 device tree for this phone that carries a lineage
+# product target); kernel from Rinto02 `fourteen`; vendor and vendor-ims from
+# sarthakroy2002 `fourteen`; mediatek trees from LineageOS at lineage-21.
+#
+# Lessons carried in from the LineageOS 18.1 and PixelOS 17 attempts:
+#   - prune nothing from the synced tree except .repo and .git; every missing
+#     file we deleted turned into a soong failure (clang, darwin prebuilts,
+#     cts test data, vts testcases, qemu-kernel);
+#   - signing keys are generated inside the tree and referenced with a path
+#     relative to the source root, because soong's apex_key glob panics on
+#     paths outside the tree;
+#   - bulk output goes to a file, never the job log; fd 3 is the job log and
+#     carries stage lines plus a two-minute heartbeat;
+#   - the run log is kept as an artifact so the next failure is diagnosable.
+set -eo pipefail
+mkdir -p /artifacts
+exec 3>&1
+exec >> /artifacts/run.log 2>&1
+export DEBIAN_FRONTEND=noninteractive
+export TZ=UTC
+
+echo "=== build started $(date -u +%H:%M:%S) on $(uname -m), $(nproc) cores, $(free -g | awk '/^Mem:/{print $2}')G ram, $(df -BG --output=avail /android | tail -1) free on /android" >&3
+
+stage() { echo; echo "########## $* ##########"; df -h /android | tail -n 1; echo "=== stage: $* $(df -BG --output=avail /android | tail -n 1 | tr -d ' ')" >&3; }
+
+on_exit() {
+  rc=$?
+  echo "=== build exited $rc at $(date -u +%H:%M:%S)" >&3
+  {
+    echo "=== exit code: $rc"
+    echo "=== disk at exit:"; df -h /android || true
+    echo "=== stage lines with free space at each stage:"
+    grep -E '^=== (stage|sync watchdog|build watchdog)' /artifacts/run.log 2>/dev/null | tail -n 40 || true
+    echo "=== biggest source-tree directories, measured before the build:"
+    cat /artifacts/tree-size.txt 2>/dev/null || echo "(not measured)"
+    echo "=== last 60 lines of the run log:"
+    tail -n 60 /artifacts/run.log 2>/dev/null || true
+    echo "=== last 200 lines of the build output:"
+    tail -n 200 /artifacts/build.log 2>/dev/null || true
+    echo "=== error lines from the build output (last 60):"
+    grep -i -E "error:|fatal error|FAILED:|No such file|MISSING|No space left|ninja: build stopped|Killed|unbound variable" /artifacts/build.log /artifacts/run.log 2>/dev/null | tail -n 60 || true
+  } >> /artifacts/diagnostics.txt
+  # The build log is millions of lines; its summary is in the diagnostics and
+  # the run log below stays as an artifact.
+  rm -f /artifacts/build.log
+  chmod -R a+rX /artifacts || true
+}
+trap on_exit EXIT
+
+stage "apt packages for Android 13"
+apt-get update
+apt-get install -y --no-install-recommends \
+  bc bison build-essential curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf \
+  imagemagick lib32z1-dev libc6-dev-i386 libelf-dev libgl1-mesa-dev liblz4-tool \
+  libncurses-dev libssl-dev libx11-dev libxml2 libxml2-utils lzop pngcrush python3 \
+  python-is-python3 rsync schedtool squashfs-tools unzip cpio xz-utils zip zlib1g-dev \
+  openjdk-11-jdk-headless openssl ca-certificates
+# Legacy ncurses/tinfo sonames: the prebuilt host tools in an Android 13 tree
+# still link against them. They exist on 22.04 but are not always in the
+# default dependency set, so install them separately and never fail on them.
+apt-get install -y --no-install-recommends libncurses5 libtinfo5 || echo "=== legacy ncurses not available, continuing"
+apt-get clean
+rm -rf /var/cache/apt/archives /var/lib/apt/lists/*
+find /usr/share/doc /usr/share/man /usr/share/info -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+echo "=== free after the package cleanup: $(df -BG --output=avail /android | tail -1)" >&3
+java -version >&3 2>&1 || true
+
+stage "repo tool"
+curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+chmod a+x /usr/local/bin/repo
+repo --version | head -n 2
+
+stage "repo init (lineage-21.0)"
+mkdir -p /android
+cd /android
+git config --global user.name "iam-ehabakram"
+git config --global user.email "ehabakram2010@gmail.com"
+git config --global color.ui false
+# -g default,-darwin only skips the macOS prebuilts at sync time; nothing is
+# deleted from the tree afterwards.
+repo init -u https://github.com/LineageOS/android.git -b lineage-21.0 --git-lfs --depth=1 -g default,-darwin
+
+mkdir -p .repo/local_manifests
+cat > .repo/local_manifests/rmx2020.xml <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="rinto" fetch="https://github.com/Rinto02" />
+  <remote name="sarthak" fetch="https://github.com/sarthakroy2002" />
+  <remote name="los" fetch="https://github.com/LineageOS" />
+  <project path="device/realme/RMX2020" name="device_realme_RMX2020_Matrixx" remote="rinto" revision="lineage-21.0" clone-depth="1" />
+  <project path="kernel/realme/RMX2020" name="kernel_realme_RMX2020" remote="rinto" revision="fourteen" clone-depth="1" />
+  <project path="vendor/realme/RMX2020" name="vendor_realme_RMX2020" remote="sarthak" revision="fourteen" clone-depth="1" />
+  <project path="vendor/realme/RMX2020-ims" name="vendor_realme_RMX2020-ims" remote="sarthak" revision="fourteen" clone-depth="1" />
+  <project path="hardware/mediatek" name="android_hardware_mediatek" remote="los" revision="lineage-21" clone-depth="1" />
+  <project path="device/mediatek/sepolicy_vndr" name="android_device_mediatek_sepolicy_vndr" remote="los" revision="lineage-21" clone-depth="1" />
+</manifest>
+XML
+echo "=== local manifest in place"
+cat .repo/local_manifests/rmx2020.xml
+
+stage "repo sync"
+( while :; do
+    sleep 120
+    avail=$(df -BG --output=avail /android | tail -n 1 | tr -dc '0-9' || true)
+    msg="=== sync watchdog $(date -u +%H:%M:%S) free=${avail}G tree=$(du -sBG /android 2>/dev/null | cut -f1 || true)"; echo "$msg"; echo "$msg" >&3
+    if [ "${avail:-999}" -lt 10 ]; then
+      echo "=== under 10G free, stopping the sync so this log survives"
+      df -h /android
+      pkill -f "repo sync" || true
+    fi
+  done ) &
+SYNC_WATCH=$!
+sync_rc=0
+repo sync -c -j8 --force-sync --no-clone-bundle --no-tags --optimized-fetch --prune || sync_rc=$?
+kill "$SYNC_WATCH" 2>/dev/null || true
+if [ "$sync_rc" -ne 0 ]; then
+  echo "=== repo sync exited $sync_rc"
+  df -h /android
+  exit "$sync_rc"
+fi
+echo "=== disk after sync"; df -h /android
+du -sh /android /android/.repo 2>/dev/null || true
+
+stage "drop the repo metadata and the git history only"
+# Nothing else is removed: every earlier attempt that pruned source files broke
+# soong on a file that a .bp still referenced.
+cd /android
+rm -rf .repo
+find . -type d -name .git -prune -exec rm -rf {} + 2>/dev/null || true
+echo "=== biggest directories left"
+du -sh /android/* 2>/dev/null | sort -h | tail -n 12 | tee /artifacts/tree-size.txt || true
+echo "=== disk after the cleanup"; df -h /android
+
+stage "measure the tree and decide whether there is room to build"
+FREE_G=$(df -BG --output=avail /android | tail -n 1 | tr -dc '0-9' || echo 0)
+TREE_G=$(du -sBG /android 2>/dev/null | cut -f1 | tr -dc '0-9' || echo 0)
+echo "=== tree ${TREE_G}G, free ${FREE_G}G on the volume" >&3
+if [ "${FREE_G:-0}" -lt 25 ]; then
+  echo "=== only ${FREE_G}G free after the sync; an Android 13 out/ needs far more than that."
+  echo "=== stopping before the build so the log survives. Raise the volume size or shrink the tree."
+  exit 90
+fi
+echo "=== headroom is fine, going into the build" >&3
+
+stage "signing keys inside the tree"
+# soong's apex_key glob panics when PRODUCT_DEFAULT_DEV_CERTIFICATE points
+# outside the source tree, so the throwaway release key lives in the device
+# tree and is referenced relative to the source root.
+SEC=device/realme/RMX2020/security
+mkdir -p "$SEC"
+if [ ! -f "$SEC/releasekey.pk8" ]; then
+  openssl genrsa -3 -out "$SEC/releasekey.pem" 2048
+  openssl pkcs8 -in "$SEC/releasekey.pem" -topk8 -outform DER -nocrypt -out "$SEC/releasekey.pk8"
+  openssl req -new -x509 -key "$SEC/releasekey.pem" -out "$SEC/releasekey.x509.pem" -days 10000 -subj "/CN=releasekey/"
+  echo "=== generated $SEC/releasekey"
+else
+  echo "=== the device tree already ships a release key"
+fi
+PM=device/realme/RMX2020/lineage_RMX2020.mk
+if [ -f "$PM" ]; then
+  if grep -q PRODUCT_DEFAULT_DEV_CERTIFICATE "$PM"; then
+    echo "=== $PM already sets PRODUCT_DEFAULT_DEV_CERTIFICATE"
+  else
+    printf '\n# throwaway signing key generated inside the tree by the build script\nPRODUCT_DEFAULT_DEV_CERTIFICATE := device/realme/RMX2020/security/releasekey\n' >> "$PM"
+    echo "=== set PRODUCT_DEFAULT_DEV_CERTIFICATE in $PM"
+  fi
+else
+  echo "=== WARNING: $PM not found"
+fi
+
+stage "check the trees landed"
+for f in build/envsetup.sh \
+         device/realme/RMX2020/lineage_RMX2020.mk \
+         device/realme/RMX2020/device.mk \
+         device/realme/RMX2020/BoardConfig.mk \
+         vendor/realme/RMX2020/RMX2020-vendor.mk \
+         vendor/realme/RMX2020-ims/RMX2020-ims.mk \
+         kernel/realme/RMX2020/arch/arm64/configs/RMX2020_defconfig \
+         hardware/mediatek/Android.bp \
+         device/mediatek/sepolicy_vndr/SEPolicy.mk; do
+  if [ -e "$f" ]; then echo "HAVE $f"; else echo "MISSING $f"; exit 1; fi
+done
+
+stage "lunch and build"
+cd /android
+export USE_CCACHE=0
+export WITH_DEXPREOPT=false
+export _JAVA_OPTIONS="-Xmx6g"
+export LC_ALL=C
+# Insurance for the 32G shape: keep Go's heap under a soft limit so soong
+# collects instead of being OOM-killed the way PixelOS 17 was.
+export GOMEMLIMIT=26GiB
+echo "=== GOMEMLIMIT=$GOMEMLIMIT, ram: $(free -m | awk '/^Mem:/{print $2"MB"}')" >&3
+source build/envsetup.sh
+echo "=== lunch lineage_RMX2020-userdebug"
+lunch lineage_RMX2020-userdebug
+echo "TARGET_PRODUCT=$TARGET_PRODUCT TARGET_BUILD_VARIANT=$TARGET_BUILD_VARIANT"
+
+( while :; do
+    sleep 120
+    avail=$(df -BG --output=avail /android 2>/dev/null | tail -n 1 | tr -dc '0-9' || true)
+    last=$(grep -aF -- ']' /artifacts/build.log 2>/dev/null | grep -aE '^\[[ 0-9]+%' | tail -n 1 | cut -c1-120 || true)
+    load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true)
+    mem=$(free -m 2>/dev/null | awk '/^Mem:/{print $7"MB available"}' || true)
+    msg="=== build watchdog $(date -u +%H:%M:%S) free=${avail}G load=${load} ${mem} last: ${last:-no output yet}"
+    echo "$msg"; echo "$msg" >&3
+    if [ "${avail:-999}" -lt 10 ] && [ -d out/target/product/RMX2020/obj/KERNEL_OBJ ] && [ -f out/target/product/RMX2020/kernel ]; then
+      echo "=== reclaiming the kernel object dir, the kernel image is already built"
+      du -sh out/target/product/RMX2020/obj/KERNEL_OBJ 2>/dev/null || true
+      rm -rf out/target/product/RMX2020/obj/KERNEL_OBJ
+      echo "=== free after that: $(df -BG --output=avail /android | tail -n 1)"
+    fi
+    if [ "${avail:-999}" -lt 3 ]; then
+      echo "=== under 3G free, stopping the build so this log survives"
+      df -h /android
+      du -sh out 2>/dev/null || true
+      pkill -f soong_ui || true
+      pkill -f ninja || true
+    fi
+  done ) &
+BUILD_WATCH=$!
+
+build_rc=0
+m bacon -j8 > /artifacts/build.log 2>&1 || build_rc=$?
+kill "$BUILD_WATCH" 2>/dev/null || true
+if [ "$build_rc" -ne 0 ]; then
+  echo "=== m bacon exited $build_rc"
+  df -h /android
+  du -sh out 2>/dev/null || true
+  exit "$build_rc"
+fi
+
+stage "collect the ROM"
+PROD=/android/out/target/product/RMX2020
+ls -lh "$PROD" 2>/dev/null | head -n 40 || true
+cp -v "$PROD"/lineage-*.zip /artifacts/ || true
+for i in boot.img recovery.img dtbo.img; do cp -v "$PROD/$i" /artifacts/ 2>/dev/null || true; done
+ls -lh /artifacts
+df -h /android
+echo "=== build finished cleanly" >&3
