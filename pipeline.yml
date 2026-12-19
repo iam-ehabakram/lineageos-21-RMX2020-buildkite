@@ -7,6 +7,14 @@ steps:
     agents:
       queue: "linux-large"
     timeout_in_minutes: 480
+    # out/ cannot share the 158G job volume with a 92G source tree: build #3 was
+    # stopped at 65% with 2G free. The source tree stays on the job volume and
+    # out/ gets its own volume, mounted at /out and used through OUT_DIR.
+    cache:
+      paths:
+        - "/out"
+      size: "120g"
+      name: "los21-out"
     artifact_paths:
       - "artifacts/lineage-*.zip"
       - "artifacts/boot.img"
@@ -25,7 +33,9 @@ steps:
       echo "=== script lines: $$(wc -l < "$$W/build.sh")"
       bash -n "$$W/build.sh" || { echo "=== syntax error in build.sh, stopping"; exit 1; }
       set +e
-      docker run --rm -i -v "$$W/build.sh:/build.sh:ro" -v "$$W/android:/android" -v "$$W/artifacts:/artifacts" ubuntu:22.04 bash /build.sh
+      mkdir -p /out
+      echo "=== out/ volume:"; df -h /out | tail -n 1
+      docker run --rm -i -v "$$W/build.sh:/build.sh:ro" -v "$$W/android:/android" -v "$$W/artifacts:/artifacts" -v /out:/out ubuntu:22.04 bash /build.sh
       rc=$$?
       set -e
       echo "=== build container exited $$rc"
