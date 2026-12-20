@@ -144,12 +144,26 @@ fi
 echo "=== disk after sync"; df -h /android
 du -sh /android /android/.repo 2>/dev/null || true
 
-stage "drop the repo metadata and the git history only"
-# Nothing else is removed: every earlier attempt that pruned source files broke
-# soong on a file that a .bp still referenced.
+stage "drop the bulk of the repo metadata, keep what the packaging stage needs"
+# Nothing in the source tree is pruned: every earlier attempt that removed
+# source files broke soong on a file that a .bp still referenced.
+#
+# .repo cannot simply be deleted any more. The build-manifest target at the very
+# end of the packaging stage runs the repo tool, and build #5 died at 97% with
+#   python3: can't open file '/android/.repo/repo/repo': No such file or directory
+# so the tool itself and the manifests it reads have to survive. The two
+# directories that hold nearly all of the size are projects/ and
+# project-objects/, and those go.
 cd /android
-rm -rf .repo
-find . -type d -name .git -prune -exec rm -rf {} + 2>/dev/null || true
+du -sh .repo 2>/dev/null || true
+rm -rf .repo/projects .repo/project-objects
+echo "=== .repo after the trim:"; du -sh .repo .repo/repo .repo/manifests 2>/dev/null || true
+# Project git history is still worthless to the build, but .repo/manifests is a
+# git checkout that the repo tool reads, so the purge skips everything under
+# .repo.
+find . -type d -name .git -not -path "./.repo/*" -prune -exec rm -rf {} + 2>/dev/null || true
+echo "=== .repo/repo/repo present:"; ls -l .repo/repo/repo 2>/dev/null || echo "MISSING .repo/repo/repo"
+echo "=== .repo/manifests:"; ls .repo/manifests 2>/dev/null | head -n 5 || echo "MISSING .repo/manifests"
 echo "=== biggest directories left"
 du -sh /android/* 2>/dev/null | sort -h | tail -n 12 | tee /artifacts/tree-size.txt || true
 echo "=== disk after the cleanup"; df -h /android
@@ -220,7 +234,9 @@ for f in build/envsetup.sh \
          vendor/realme/RMX2020-ims/RMX2020-ims.mk \
          kernel/realme/RMX2020/arch/arm64/configs/RMX2020_defconfig \
          hardware/mediatek/Android.bp \
-         device/mediatek/sepolicy_vndr/SEPolicy.mk; do
+         device/mediatek/sepolicy_vndr/SEPolicy.mk \
+         .repo/repo/repo \
+         .repo/manifests/default.xml; do
   if [ -e "$f" ]; then echo "HAVE $f"; else echo "MISSING $f"; exit 1; fi
 done
 
