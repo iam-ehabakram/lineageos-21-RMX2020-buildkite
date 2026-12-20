@@ -1,0 +1,78 @@
+name: Preserve ROM as a release
+
+# One-off job: pull build #6's artifacts out of Buildkite (org iam-ehabakram2)
+# and attach them to a GitHub release, so the ROM does not have to be
+# downloaded by hand over a connection that drops.
+#
+# The download URLs are Buildkite presigned S3 URLs minted on 20 Dec 2026 at
+# 16:32 EET. They expire ten minutes after minting, so this workflow only works
+# if it runs straight after the commit that adds it. Nothing secret is stored in
+# the repo: the presigned URLs are temporary read links, and the release itself
+# is created with the workflow's own GITHUB_TOKEN.
+#
+# Every file is checked against the sha256 digest Buildkite recorded for it
+# before the release is created, and the zip is checked again after upload.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/preserve-rom.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  preserve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download the artifacts from Buildkite and check them against Buildkite's digests
+        run: |
+          set -euo pipefail
+          mkdir -p rom
+          cd rom
+          curl -fL --retry 2 -o lineage-21.0-20261220-UNOFFICIAL-RMX2020.zip "https://s3.amazonaws.com/buildkiteartifacts.com/v2/01a29210-fbcf-4ef3-adf0-9a335401461d/01a2921e-95c3-4caf-bfbd-46dbd72a9f3b/01a2933d-a83e-4f45-8601-dc649a91d2f5/01a2933d-c368-4c23-85a3-f9b51e582f80/artifacts/lineage-21.0-20261220-UNOFFICIAL-RMX2020.zip?response-content-type=application%2Fzip&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAQPCP3C7L3PJXCCY6%2F20261220%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261220T143245Z&X-Amz-Expires=600&X-Amz-Security-Token=IQoJb3JpZ2luX2VjEDUaCXVzLWVhc3QtMSJGMEQCIAHjwY3MyWWTzsD8IuZXqtkoi3oY94zf6cp0p1Q4PBjjAiB4UBTNOHRgcKK3C86KPl1tNdJMb8R2iKDmddRHaUTiqiqkBQj9%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F8BEAAaDDAzMjM3OTcwNTMwMyIMIhXvzZnoYCe%2B23IFKvgE0wHhFUQKI3v6sEsaYKkCVeeifcKLSNzOm02C11qkSaWhUhy4QO8vXMvjYD9VRAmqgWR%2BdEdW%2FGW3ah2BOV%2BEO93ayEw0mZriITYM5mTWzKdF4EHu2qcmkqzx02CH2E98%2FuBi8q7LChBVDAHX2TUc%2Fve4TZx7QLHI4wr8eP5fBIyjCIYiiBJbvrXgWCUKiVJycOLbhFUzQLaK1Snk0AUWgKgxDxNNQaqBeePZy%2Fb7TENrZ2e%2F92McwOJzWLFeoDtTchFwwXs4a%2Fm2oCmrUQ4%2F9CvNxDP5LE2KjL%2Fwy%2B4gdL3dGeSPaNGq6uTXtgPulLwxJq0h9CqqqfFFT101vJBJ%2FOJzcCxooFW0D30Jtz0fVuVXaLq9WeP2eTo%2FJe6xTtoKLwFxCgD%2BDCKU9oZJX2mRGFAa7HeX36cRek%2BSaOQcrXJr2I2VuTUD1i%2BChRlfD56%2BP41S%2BMqaZQlJHIMGHuwZ%2F7IQCnHtuoegKysef30br3Kt3M3PpNNM%2FlPHvYPNEpHPo%2FSA3LNwfSOBXR%2BZa0XZ2YscnZBWTs%2ByJfxamZKDfZaU6Pb%2FFUSBPSLl3dyd6zJ3P97XhAOsLfwtcR0VQ2VvJixfrP4qVgyg9mTWo7fKa33k3HliEKm2I4bL%2FHcopk9bpLVJM2h7npC%2BxPN7TYtrCQGMxj%2FgSrc%2Bz3YSGSm8eGhGlEAaI5hvCPKQ%2BpZ9AqupFX1unAewHj53DX1an54%2BunHsxLQReMamjgp2cBrTUixIQGXa%2FHCKTg2g1nwSYWFBMUDYbkv6iei1mhAjN7Rfpy%2FZ9WLr4wAPrtfspmcPl0d6blRmkHIlbYCTDL%2BNRQyYy35%2F0Ig7tOow55af2QY6kQHwng0A68U%2FLkKZATo3C3FCEhacR%2BEwt9npEMKXXVRte0zRWzY%2FuDSacPy6Zo0xShrUyIQDGSTQhLmrGw98PaadrU1uPcHSRBZbPwuAl0t5c7MC0M1bULw5yHHqMCFXlydh9aNL%2FZcJNWu4Vf2DLGQq%2BE8oxRBy5OkGaT3Sq5sMSpUIJqJX%2FtLAEGFSVtoi5TEv&X-Amz-SignedHeaders=host&X-Amz-Signature=6cd8952e2ed4ab5d6e0d9690b685cba19b8251d63830b6a3f12ebc0cb0f6b3e9"
+          curl -fL --retry 2 -o boot.img "https://s3.amazonaws.com/buildkiteartifacts.com/v2/01a29210-fbcf-4ef3-adf0-9a335401461d/01a2921e-95c3-4caf-bfbd-46dbd72a9f3b/01a2933d-a83e-4f45-8601-dc649a91d2f5/01a2933d-c368-4c23-85a3-f9b51e582f80/artifacts/boot.img?response-content-type=application%2Foctet-stream&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAQPCP3C7L4KPT5YLN%2F20261220%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261220T143244Z&X-Amz-Expires=600&X-Amz-Security-Token=IQoJb3JpZ2luX2VjEDUaCXVzLWVhc3QtMSJIMEYCIQD4OAMhpDONmt4RYom1NLg%2BP8B9R6eVhqU7JaAYKRYrGQIhAND8MBk7yRt39MGqUFq%2FNKP3XauX%2BnC2YqDlvG5uyO6UKqQFCP3%2F%2F%2F%2F%2F%2F%2F%2F%2F%2FwEQABoMMDMyMzc5NzA1MzAzIgwYoZxZKXbmxjed6Ecq%2BARGLiHVsMZ1VuKXljjqR9nWY8jthJH0j3Izj8m70RuYr5hMbdDT2WQYtsZ7CqQ%2BfMLzztfKglyO1HQx%2F9nfReVttott2UZcP6TiDstiaU333oXg0EZo%2F93O2vGfnxhIXhZ69mr5uWybZdsYQ4OpIbST66xnpwG48UWbgYg5KTH0v6bQ207kN9PgwSF645YfBgLwZDXXgV5Et%2FjByKTJp3jVzRvQNXbl1uVOb2GKuXj8Gamv86JbKb2vA27%2BQGe5DD5Gvy%2FFdfKfVfa4xNVsW24IwImYZUts4B3h%2BczuLotmm2Wc3ZmenZJMJJ7tSDBle3mjWMIf0p9lO0B20NlLl%2B72mppiUH2vBAmBLHQ5DzQKBEhRn2blsooDrY1uxBI850Xc3pkijRXZeQhVWmjcHrq%2FGqKyKhe86owSHdow9T253UjFrJI3l1L9Z3mszjPVrdbEqFPnNimys9lL6uBa7ubra%2FDASD9fKCTHFu1uwgrHnMP%2BE0MqZ%2BpmKenZdcXiQm2kP%2BlyK4Jhh9PIZN22GnKCHkBpYwlsyGmiCFhjxIwZ5LzSXmYiiBjDTFEF06fBpsaE92lvV3zPch91JQ8z418StiJBxg59rgNFDrnSP6%2BuKrIGIIzcM1%2FXB9%2FlrqIaC8awxEsal%2BBFZFewvoavDhevjC9fUaPHFQYldSCWXSdNgPcjsyuz7ZnqLIEl5HSMKrhBsDIYb88qzRSc2YiUEGyVld%2F%2Bpn0SVANRh4xKhrD%2Fjjh171B5DbHwpQ84pL2UppBujQBPe4W9na6oeGwYUwV%2FSi%2F4CWg6mo%2FdbsBxvkINmrfQcE9DQISJMtkQwYHTLxk78VI20%2FwmgjCpl5%2FZBjqPATqcitnPEEwmSb0Sghb2wmqZWubkvxySMM4oaeVkAC2T0HjSh7sPRr%2FvrFggddYQh656AO9e5PKgo%2FIQPwWjdEwXJ67X3Y%2FBIM0Zue3nqCKTrrwlxe%2BHjWrKaBlS4iZ6mKqPDkWiyA0%2FOYFhC5gpdCLM8NL6Gu%2FOm%2F3WDevVEI%2F5MJlyAy63BJ5p%2FcjkSgMP&X-Amz-SignedHeaders=host&X-Amz-Signature=2161dbfbf54cdacb26853f558b2669e40c71567304dd2a7a7040ea1a0729b7a1"
+          curl -fL --retry 2 -o recovery.img "https://s3.amazonaws.com/buildkiteartifacts.com/v2/01a29210-fbcf-4ef3-adf0-9a335401461d/01a2921e-95c3-4caf-bfbd-46dbd72a9f3b/01a2933d-a83e-4f45-8601-dc649a91d2f5/01a2933d-c368-4c23-85a3-f9b51e582f80/artifacts/recovery.img?response-content-type=application%2Foctet-stream&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAQPCP3C7L6JJDBJTK%2F20261220%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261220T143245Z&X-Amz-Expires=600&X-Amz-Security-Token=IQoJb3JpZ2luX2VjEDcaCXVzLWVhc3QtMSJGMEQCIBBSKCJws%2BtYGuAdTOgNbh99m2f4TYUdWPpVAcBLWQqIAiB8lW%2F7ia6FGwOgUFL9oPdmR3RBiM02lCX1kfMvcF%2BavyqkBQj%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F8BEAAaDDAzMjM3OTcwNTMwMyIMwH73lzbEQbR4xP7lKvgE6Nj2ThUg%2BrmYhLDL%2FwlqAki9k2WV0FqoqjUUetlDqMiUg9alWfqKDl94YtymeAUfy%2BNg4Ch7V9YDy6n%2F7eQLENBJ8QS6Yx6tx0nbwRE7ZZ5KFf0s21C4J2j%2FbtD2rVLQ3SAA7bFLpnIIsPknEINaA6uF1uSVO6jl4b6YxMBUSIGSqKOa69MClb3khT4ABtwvIc2vlpGY2cR4u363owEAudzEnte1MkcVv2s4subr6oXInacQtU4my%2Fyac4uAuEuVCSfhmosv0ecOeWvuJgyaeMKRVzt5w0bMEWqYR5LdQSdcoMADyAjIrdHO9c0dbK4CZm0HWzQOk4WZ2rx515UBydRBLhDJjoLfYsqPJv3dPiTdM61HJFt1wLy3CTWGGbLTspPedqlTtq48xUkbYFTn%2BkSYKLzJSJtBIfFZtHz4urTqjN9Vt9K7AUf3p0Dc0JBmV8t7OHnhCWCf5%2BUZCMvTpAIbinBMtqWY3TE4arwyAck9ES9j9%2BJtgYrp25aOeMjJXC7nEifXaEWANR4JO5HJr3VuDSiBybFF1cqmBsXShYNsHMoBtygeT2y7C9P1MKaEzGPsAhw%2FlfubVy8wSQesbAgsnt6c7lYBE3zBRHemwWbaU7bAKf9LkursI0UR%2F6wEj4i33nR89q2W89uNpPmKOJz6b4PqgqLP%2BtSkTpiWzsFmr0f2paoAzBM9Tq%2B39LAk0NOp%2FshpPcZMo72U3xh8NbasCpIj3NA%2FDsZ9MVRXIswKQYArhZx58jts57xhlLgrsnLy9v0xJLlz37ogHOgItBAw0skfywMUWAJuIz9prRnzqO2H0axPFdS4t8v7QIsgt3IQcRmABxMwic2f2QY6kQEh6joraQ2HR5amtcb2ZtMP6k7Cer3aUDLxafz9khmbaJxcBR82UcRzffljbwkNPMsqdd1vhNTiEayANcYWqJDNTzCptkG2kvoPb00Sa5o1ARxUEqAWKaVvvGP4a9Mdz0zu5VDwbQMY54Zh0W4gyMwmJBQ6DvU8TaDyYPODi7dFB5zhSO%2BulKVI7wepiIDBtT1A&X-Amz-SignedHeaders=host&X-Amz-Signature=f3ff9e35fca25577397d1b012010949d6e0cb30d7494ce20dc57dde1d02e6838"
+          curl -fL --retry 2 -o dtbo.img "https://s3.amazonaws.com/buildkiteartifacts.com/v2/01a29210-fbcf-4ef3-adf0-9a335401461d/01a2921e-95c3-4caf-bfbd-46dbd72a9f3b/01a2933d-a83e-4f45-8601-dc649a91d2f5/01a2933d-c368-4c23-85a3-f9b51e582f80/artifacts/dtbo.img?response-content-type=application%2Foctet-stream&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAQPCP3C7LV3ZIKMT7%2F20261220%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261220T143244Z&X-Amz-Expires=600&X-Amz-Security-Token=IQoJb3JpZ2luX2VjEDUaCXVzLWVhc3QtMSJHMEUCIHbXa%2FNTGaGtRUNywyz8WWo27zB%2Beug5xiJyw4FrBNPAAiEA5b%2FphG2n4ZFlPKMr96Qh1a6BQux4LKVYeUKcgL0FMHQqpAUI%2Ff%2F%2F%2F%2F%2F%2F%2F%2F%2F%2FARAAGgwwMzIzNzk3MDUzMDMiDIlJCFmONM3lvFUtjir4BJFsKsfClpBaXIzZvHbNYt4Qqf%2Bra2S7b2sjvyWjyn9lqwa80bLLsNDq%2FLq9Ls7GCEL0CfLuFT%2B2mXyCRBZ9tUEYuQub5bx5Oia6cjKPG2D2zTBeaFYh32Z%2BiRZ7rPZ3JYRvSXjC0SDqnWkn1OoFlFJuWgIwkNlj1061bq%2BQQFDdXO7ZrUufAQzN%2Fo74O7cF520CmeIgJ5d4yvYm2ELkb1od2jjll3FblwliU%2FTcmveN60%2F%2B%2Bxfr5kpR50VO22YKEo3MAU95tvHmb10Aneo2Qn2JO069Hg48VkvQFGoPzc7q%2FU4%2BmRKSI0gp8rk8XPZjoarKq9KcXcRNAwdxN3YmxwYsEPQr%2BtpiYfvZKfTG1gkEKzhlyB6GABdr5y5lLXZaP6suYlYOA%2B7jddtWYPqlNXf7j9XUxiausX2%2Fnx6qppqi%2B%2B1RihUZGLRKjA0Mwue62jKRD3CE1LpPa3TO%2Bs8hoLzwwSMSOHmj9O7p5Z0Mf6ikYDbe2z7ui4imt7ontQigE6W9BllksWRZLaTh8ZdelEebb2CBTlgirAYV%2Bi7tfCtygD6KZ7EpO6ULUumv0PTs4JUglQSAc9YCzYvNPEr7Ta1o3B0408N1tT5NPQzQpB1JjBe2G2YzYFo4XPVPbjbo63zwLpUTsvrUiBlgOafKPAMsDRtinvd8wbeT8rQAC4NzgRA6IqefPeKMVyhDK8IcMtrYAq80YVV%2BwWdog1fKrTzgI8TqSYxb1CX2lyWCU8YhcYdLjYlLNsD4Y21AQBM7LXxtKhVK2UmDQxfLYbRhcf0F5EwscjQRAnA1ksUqpw%2BUt4aHcVkJ32Fn61aw3Qqw8ddmJgloqmrtMJeWn9kGOpABdTYKORrufoLjRiLf6V1DWw%2F8xmkS5lKNpx8TSkB10aFd0Fus5Ubj3MJcuQv82L5UVIqPHiWwD22h5R33sV04U0uMjaYfIbm6IS%2BHD4jI%2BYaW35PDeGeQ62PRH7zXauVYTwaM0ZR8KIl%2F8UmHoIgl%2Fvfv6csjfIw%2B8f6cmKB7nUXLlDOxQymkGIgYBrDzN7e3&X-Amz-SignedHeaders=host&X-Amz-Signature=7acc793300061c148b4739ab1161e990d096e97a436f4afd258aeb4040302f28"
+          curl -fL --retry 2 -o SHA256SUMS.buildkite "https://s3.amazonaws.com/buildkiteartifacts.com/v2/01a29210-fbcf-4ef3-adf0-9a335401461d/01a2921e-95c3-4caf-bfbd-46dbd72a9f3b/01a2933d-a83e-4f45-8601-dc649a91d2f5/01a2933d-c368-4c23-85a3-f9b51e582f80/artifacts/SHA256SUMS?response-content-type=binary%2Foctet-stream&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAQPCP3C7L3KNSTRZ5%2F20261220%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261220T143244Z&X-Amz-Expires=600&X-Amz-Security-Token=IQoJb3JpZ2luX2VjEDUaCXVzLWVhc3QtMSJHMEUCIQChgCEe0tpgv6SKziXHdKV%2F0FMItgotzxF30z4CobD%2FkwIgE3qx7dnJiGc%2BL0%2Fyzl4FIclUJZ%2BU%2FXyLAd4C6FuVU4MqpAUI%2Fv%2F%2F%2F%2F%2F%2F%2F%2F%2F%2FARAAGgwwMzIzNzk3MDUzMDMiDOLTvPB%2BU3OrsZbk9ir4BDiPjzijszAtsCOUgp4pMcnV%2BrIH8s3PqT6nRE%2BLgCIJUffXTPeilSJPC%2Fa4ExfJk1qHmYefaXEomFtPDdelI9rKBO5iV7aOohghFaqXtJD1Ij5NI0GBhoLQuNrOrM3YShNb0DKCnEvrW%2BTrdgP0RLs1WmyoDRkt6enEjZoJ22SsrSSTCNWMInNQUyrpEEpdJgs1JaQY%2BfQ%2FtpWLI%2BHKQXTGkQn19awerljefoeS03FGKYpBdQvSISPnPM4HJT0DP4J4wFF4R7Xb%2FWrOR9O0mWYyf6l3JfCWXjslDlpuxTA4EdYviJ0M%2B%2BBuwtsBRyP08Ziy%2BdSuDmbmeBbYFIeA6cr3rQaVjnBl2mRt2tu5bo%2Bso5UA7ksi5529cm%2Fxc%2F20I584vkcQy9ixaW%2BQqx%2BK1U%2FAMr4m4%2F3%2FYVHjlH%2Bi84WLTFnGvGy6jFofFw%2Bzc4GHlcqFJZmmSC0dB6P0l5lhpI8CR548xtbacbjnK5dnD1iXbbWVA0g6pxnG8xJxabZT87W9uc9Gq6DM0JGE3%2BIe%2BdHByBOrfmEedPmoYagE1dV7XqXheZ4hBsYF6qT4nRqYHgIi3ebYxOPcCqgclf6t5ZIxxy9SMqsEw%2F9wMy0Wn5AC1sNYPwnvTgoR6QPcVK4XE3ttA0AVkBlORHtEb1BlWyb%2F6eBZT4esxKeqEr%2FlJbwbAsD2i%2B9Ixzm9ivakPrs3Opw4hJU9I23sRHgifCe07cQY6%2BIb6edF0o5%2FhdFF2Q3DV8iNuUv4KRxZ4ENEOs7SngJT6tD5szg1bCw4iePi9wxpIAChIKuEW7hMei7IzS5qxHHVZsm2Z5wcSuhFx7szl9LNGudm2OqRMLWXn9kGOpABq9sqIQLyIP1uvq8AO9VXSHEte7jg2siCoDi8HNbrE6avtjFyhOsEZDiesgfwpdO%2F6oi7Sf05fOMHa0b7AMjvoqwSbD8DCSA3IFM5LPpBSpbXzhW0akuxDbGA4A16HjwYi6E2n%2Bh4yJPsbnHbAQT5DmANHa0RI9tH7WJ%2BlVUt0t8h9%2FK%2FfAmSzOtD7STVWlH2&X-Amz-SignedHeaders=host&X-Amz-Signature=a5117e428057446ab455cf7b1fa246532d8b9701289209988f93a721fb2a162b"
+          curl -fL --retry 2 -o MD5SUMS.buildkite "https://s3.amazonaws.com/buildkiteartifacts.com/v2/01a29210-fbcf-4ef3-adf0-9a335401461d/01a2921e-95c3-4caf-bfbd-46dbd72a9f3b/01a2933d-a83e-4f45-8601-dc649a91d2f5/01a2933d-c368-4c23-85a3-f9b51e582f80/artifacts/MD5SUMS?response-content-type=binary%2Foctet-stream&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAQPCP3C7L4J3UYASU%2F20261220%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261220T143244Z&X-Amz-Expires=600&X-Amz-Security-Token=IQoJb3JpZ2luX2VjEDcaCXVzLWVhc3QtMSJHMEUCIQCqCLS73KyuV0wCs2RjcB%2FfZKWpZsWjPD4KtlqU3e5x4gIgRKI%2BSTXJuhgvEnkIqtH4JXZK12AvvvOcpjiYyGeIq4oqpAUI%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2FARAAGgwwMzIzNzk3MDUzMDMiDJUWPZlik9tUgEjs9Cr4BFhxXUOYYyju0pgWmCTuAz4y39ESsET1qQrroM%2B93WcwwR%2FDVJsPH8DQup5WnIn4bGBsOeZAYe5x1w13A7Mvz4VYIAd41%2BGdAru4j6Q1DG5BS6P89n%2FMTnU%2FYI5el3zUTHTKH4rScNDcTwrqbG%2FHYWFIYgNVn0XtkPftn6Ldvor8SAwB47gkYh3%2F%2ByvHIZrjfLLUp4E%2BidIPLWdXTTjNmkqcOwvCO7CXChQvMfONqvTHql7HUi2uJUZw%2BdJtuFCh%2B2djmvWPObX5VDEQYXU447IjyQehIPc%2BNkr5qi0baJEGAv6hzS3%2F6jcZQSonLp6wSGMCllNuxsFHBO%2FKExBaOmN%2Bhbb%2FPt0gMmmOpsYZGfo7cmBVBjaprL36sR3CSd4qLN9rrZ%2BwdDx6umHMtpiOf6gZSOoLQ5TCQE5BGvoyVTpVapgZHo4CjoVgY3eYhtDY59cfHAUzM8B04efYbrY69Z%2FD67m%2BRg9PUYUhNHNvCe7jE1VsZ0V4SViEBaH%2B3ZikrFVQTlDrElu4qgbfa%2Fwf2Wl160PW4mHlM60sqW2UZBBp5lJSn9lCwC%2FunEab7Y4EMvHRlGO3Q8h9GuUqY9YxCMQuo2olU%2F8%2FSxQ1QerY6Kw0%2BF3fdiq%2BTbg%2BjgKafWglZLWQpKYg4a%2B%2B1yecjlh2j76kNiB7B3y1e0cKU%2BoI9U01D%2FUu2MCvqMZcrLnFLamInKgoGNbsRDZt%2BI9ySUQEWDW1pmpeomldVv4KJeJhxeB9wzLLlswHiYNSDSN8sIMRRyrxuM%2B4Oj669S3FQsQbUvmKUxzAg2p2rmXV4Z%2BbZ%2Bbvuf35BdFLx3zuAFT4oSDhqjEZk9jNzYeSMInNn9kGOpAB1P1XcWSkTkbH3wm9a7i2JF%2FE4a3y1a1PoR2exZUNH1tjZKr6ctW5iTCA%2Bc0yCBz536YanVjm7hgTApKw3GH%2Fd6MXqO5I0wpHZQSxmQE9nwwlXEqEJlnVTmXKaJlNMYDDiLp8lJ8fcxXsXi1uYpWpEl8CY2falufCV6zs5JRJyLqU5M0NjdDOrVCPm6q7WwgC&X-Amz-SignedHeaders=host&X-Amz-Signature=c9ecdd36d0a5bc2677afba7aba52163e84fa46ea1830b29ddd73761b0c94945e"
+          ls -l
+          echo '--- checking every file against the digest Buildkite recorded'
+          echo "5e5a82c0c688857b9722b29de836c123e137310a8fde01538e8debe1c2981a31  ./lineage-21.0-20261220-UNOFFICIAL-RMX2020.zip" | sha256sum -c -
+          echo "efbd04c0c3b7d3ce002459c209430c7ab636ae9780be0ad1fa02cbce2a01427f  ./boot.img" | sha256sum -c -
+          echo "1ee1391f519f9e1bf5a87b720e05d966067361f2101f51b79631b73250c0b23d  ./recovery.img" | sha256sum -c -
+          echo "9b402ab4d20750fd8261f8abbdffca6ee16f877cb56a92b10e328db3354d79b0  ./dtbo.img" | sha256sum -c -
+          echo '--- the checksum files Buildkite produced, for the record'
+          cat SHA256SUMS.buildkite
+          cat MD5SUMS.buildkite
+          sha256sum ./* > SHA256SUMS.txt
+          md5sum ./* > MD5SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create the release with the artifacts attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create lineageos-21.0-20261220 --repo "${{ github.repository }}" \
+            --title "LineageOS 21 (Android 14) for Realme C3 / RMX2020 - build 6, 20 Dec 2026" \
+            --notes "LineageOS 21 (Android 14) for the Realme C3 / RMX2020 and RMX2027, built 20 Dec 2026 on a Buildkite linux-large hosted agent (8 vCPU / 32 GB RAM, 158 GB job volume plus a 120 GB cache volume for out/). Build 6: https://buildkite.com/iam-ehabakram2/lineageos-21-rmx2020-buildkite/builds/6 - job time 2h 23m, exit 0, no ccache, repo sync -j8, m bacon -j8.
+
+Trees: LineageOS 21.0 manifest; device from Rinto02 device_realme_RMX2020_Matrixx branch lineage-21.0; kernel from Rinto02 kernel_realme_RMX2020 branch fourteen; vendor and vendor-ims from sarthakroy2002 branches fourteen; hardware/mediatek and device/mediatek/sepolicy_vndr from LineageOS at lineage-21.
+
+Signed with throwaway keys generated inside the device tree during the build, so this is not a release-signed LineageOS build.
+
+sha256 of the zip: 5e5a82c0c688857b9722b29de836c123e137310a8fde01538e8debe1c2981a31
+Also attached: boot.img, recovery.img, dtbo.img, SHA256SUMS.txt, MD5SUMS.txt, and the SHA256SUMS and MD5SUMS files Buildkite produced." \
+            rom/*
+      - name: Download the uploaded zip back and verify it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify
+          gh release download lineageos-21.0-20261220 --repo "${{ github.repository }}" --pattern '*.zip' --dir verify
+          ls -l verify
+          echo "5e5a82c0c688857b9722b29de836c123e137310a8fde01538e8debe1c2981a31  verify/lineage-21.0-20261220-UNOFFICIAL-RMX2020.zip" | sha256sum -c -
+          echo 'the release asset matches the zip Buildkite built'
